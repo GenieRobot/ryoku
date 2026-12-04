@@ -401,6 +401,112 @@ def cmd_pod_action(name, action):
     emit({"ok": True, "action": f"pod-{action}", "name": name})
 
 
+
+# ---- logs, exec, commit, push, load ----------------------------------------
+
+def demux(buf):
+    """Strip Docker's multiplexed stream frames (8-byte header per chunk) and join the text."""
+    out = []
+    i = 0
+    while i + 8 <= len(buf):
+        size = int.from_bytes(buf[i + 4:i + 8], "big")
+        if buf[i] not in (0, 1, 2) or size > len(buf) - (i + 8):
+            break
+        out.append(buf[i + 8:i + 8 + size])
+        i += 8 + size
+    if not out and i == 0:
+        return buf.decode("utf-8", "replace")
+    out.append(buf[i:])
+    return b"".join(out).decode("utf-8", "replace")
+
+
+def cmd_logs(name, tail="200"):
+    check_name(name)
+    if not tail.isdigit() or int(tail) > 5000:
+        fail("tail must be a number up to 5000")
+    status, raw = call("GET", f"libpod/containers/{name}/logs",
+                       query={"stdout": "true", "stderr": "true", "tail": tail})
+    expect(status, raw, what="logs")
+    text = demux(raw) if isinstance(raw, bytes) else str(raw)
+    emit({"name": name, "lines": text.splitlines()[-int(tail):]})
+
+
+def cmd_exec(name, command):
+    """Run one command in a running container, no shell. The command is a JSON
+    array of strings on argv-free stdin: ["sh","-c","..."] is the caller's own
+    choice, and the container's own shell runs it, not this host."""
+    check_name(name)
+    try:
+        argv = json.loads(command)
+    except ValueError:
+        fail("exec command must be a JSON array of strings")
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        fail("exec command must be a non-empty JSON array of strings")
+    if len(argv) > 32 or sum(len(a) for a in argv) > 4096:
+        fail("exec command is too long")
+    body = {"AttachStdout": True, "AttachStderr": True, "Cmd": argv}
+    status, raw = call("POST", f"libpod/containers/{name}/exec", body=body)
+    expect(status, raw, ok=(200, 201), what="exec create")
+    exec_id = json.loads(raw).get("Id", "")
+    status, raw = call("POST", f"libpod/exec/{exec_id}/start", body={"Detach": False, "Tty": False})
+    expect(status, raw, ok=(200,), what="exec start")
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    emit({"ok": True, "output": text[-8000:]})
+
+
+def cmd_commit(name, image):
+    """Turn a container's current state into a local image, ready to push."""
+    check_name(name)
+    check_ref(image)
+    status, raw = call("POST", f"libpod/commit", query={"container": name, "repo": image.rsplit(":", 1)[0],
+                                                         "tag": image.rsplit(":", 1)[1] if ":" in image.rsplit("/", 1)[-1] else "latest"})
+    expect(status, raw, ok=(200, 201), what="commit")
+    emit({"ok": True, "action": "commit", "name": name, "image": image})
+
+
+def cmd_push(image):
+    """Stream a push of a local image, one JSON line per event, like pull."""
+    check_ref(image)
+    conn = open_conn()
+    try:
+        # TLS is required except for loopback, so a push to a plain-HTTP registry
+        # on this machine works while every remote registry stays on TLS.
+        host = image.split("/", 1)[0].split(":", 1)[0] if "/" in image else ""
+        loopback = host in ("127.0.0.1", "localhost")
+        conn.request("POST", API + "libpod/images/" + urllib.parse.quote(image, safe='') + "/push?"
+                     + urllib.parse.urlencode({"tlsVerify": "false" if loopback else "true"}))
+        resp = conn.getresponse()
+        if resp.status != 200:
+            fail(f"push failed ({resp.status}): {message_of(resp.read().decode('utf-8', 'replace')).strip()[:300]}")
+        ok = False
+        while True:
+            line = resp.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", "replace").strip()
+            if not text:
+                continue
+            try:
+                event = json.loads(text)
+            except ValueError:
+                continue
+            if event.get("error"):
+                fail(f"push failed: {str(event['error'])[:300]}")
+            if event.get("stream") and "Pushed" in event.get("stream", ""):
+                ok = True
+            sys.stdout.write(json.dumps({"progress": str(event.get("stream") or event.get("status") or "").strip(),
+                                         "done": ok}) + "\n")
+            sys.stdout.flush()
+        # The engine ends a push with an error or nothing. A 200 with no error
+        # is success; an already-present image sends no lines at all.
+        if not ok:
+            emit({"progress": "pushed", "done": True})
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"push stream ended: {exc}")
+    finally:
+        conn.close()
+
+
 # ---- dispatch --------------------------------------------------------------
 
 VERBS = {
@@ -427,6 +533,10 @@ VERBS = {
     "pods": (cmd_pods, 0, 0),
     "pod-remove": (cmd_pod_remove, 1, 1),
     "pod-action": (cmd_pod_action, 2, 2),
+    "logs": (cmd_logs, 1, 2),
+    "exec": (cmd_exec, 2, 2),
+    "commit": (cmd_commit, 2, 2),
+    "push": (cmd_push, 1, 1),
 }
 
 
