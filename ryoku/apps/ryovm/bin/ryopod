@@ -528,6 +528,61 @@ def cmd_stats():
     emit(rows)
 
 
+
+def cmd_load(path):
+    """Load an image archive from a local tar file, streamed. The path must be an
+    existing regular file; it is opened here and sent as the request body."""
+    if not os.path.isfile(path) or not path.endswith((".tar", ".tar.gz", ".tgz")):
+        fail("load expects an existing .tar, .tar.gz or .tgz file")
+    if os.path.getsize(path) > 8 * 1024 ** 3:
+        fail("archive is larger than 8 GB")
+    conn = open_conn()
+    try:
+        with open(path, "rb") as fh:
+            conn.request("POST", API + "libpod/images/load", body=fh,
+                         headers={"Content-Type": "application/x-tar"})
+        resp = conn.getresponse()
+        raw = resp.read()
+        if resp.status != 200:
+            fail(f"load failed ({resp.status}): {message_of(raw.decode('utf-8', 'replace')).strip()[:300]}")
+        text = raw.decode("utf-8", "replace")
+        emit({"ok": True, "action": "load", "path": os.path.basename(path), "output": text[-2000:]})
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"load stream ended: {exc}")
+    finally:
+        conn.close()
+
+
+def cmd_cp_in(name, host_path, dest):
+    """Copy one host file into a container. The destination must be an absolute path
+    inside the container with no '..'; the source must be a regular file."""
+    check_name(name)
+    if not os.path.isfile(host_path):
+        fail("source must be an existing file")
+    if not dest.startswith("/") or ".." in dest or len(dest) > 512:
+        fail("destination must be an absolute path inside the container")
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        tar.add(host_path, arcname=os.path.basename(dest) or "file")
+    body = buf.getvalue()
+    conn = open_conn()
+    try:
+        target = os.path.dirname(dest) or "/"
+        conn.request("PUT", API + f"libpod/containers/{name}/archive?" + urllib.parse.urlencode({"path": target}),
+                     body=body, headers={"Content-Type": "application/x-tar"})
+        resp = conn.getresponse()
+        raw = resp.read()
+        if resp.status not in (200, 204):
+            fail(f"copy failed ({resp.status}): {message_of(raw.decode('utf-8', 'replace')).strip()[:300]}")
+        emit({"ok": True, "action": "cp-in", "name": name, "path": dest})
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"copy stream ended: {exc}")
+    finally:
+        conn.close()
+
+
 # ---- dispatch --------------------------------------------------------------
 
 VERBS = {
@@ -559,6 +614,8 @@ VERBS = {
     "commit": (cmd_commit, 2, 2),
     "push": (cmd_push, 1, 1),
     "stats": (cmd_stats, 0, 0),
+    "load": (cmd_load, 1, 1),
+    "cp-in": (cmd_cp_in, 3, 3),
 }
 
 
