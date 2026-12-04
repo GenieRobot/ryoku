@@ -147,14 +147,25 @@ Item {
         anchors.topMargin: Tokens.s4; anchors.bottomMargin: Tokens.s4
         visible: pod.tab !== "status" && (pod.engine === "podman" ? Podman.engineOk : true)
 
+        // Images: a registry search field. Results replace the list while a term is set.
+        Field {
+            id: regSearch
+            visible: pod.tab === "images" && pod.engine === "podman"
+            anchors { left: parent.left; right: list.right; top: parent.top }
+            placeholder: I18n.tr("search the registry, press enter")
+            onAccepted: Podman.search(regSearch.text)
+        }
+
         // list
         ListView {
             id: list
+            anchors.top: regSearch.visible ? regSearch.bottom : parent.top
+            anchors.topMargin: regSearch.visible ? Tokens.s3 : 0
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             width: Math.min(360, parent.width * 0.42)
             clip: true
             spacing: Tokens.s1
-            model: pod.rows
+            model: pod.tab === "images" && pod.engine === "podman" && Podman.searchTerm.length > 0 ? Podman.searchResults : pod.rows
             ScrollBar.vertical: ScrollRail { policy: ScrollBar.AsNeeded }
             delegate: Rectangle {
                 id: row
@@ -251,6 +262,22 @@ Item {
                     Btn { id: commitGo; text: I18n.tr("COMMIT"); armed: commitRef.text.length > 0 && !Podman.busy; onAct: Podman.commitContainer(Podman.selectedName, commitRef.text) }
                 }
                 Row {
+                    id: copyBox
+                    property bool open: false
+                    width: parent.width
+                    spacing: Tokens.s2
+                    visible: Podman.selected !== null
+                    Btn { text: copyBox.open ? I18n.tr("CLOSE COPY") : I18n.tr("COPY FILE IN"); onAct: copyBox.open = !copyBox.open }
+                }
+                Row {
+                    width: parent.width
+                    spacing: Tokens.s2
+                    visible: copyBox.open && Podman.selected !== null
+                    Field { id: copySrc; width: (parent.width - copyDest.width - copyGo.width - Tokens.s4) / 2; placeholder: I18n.tr("file on this computer") }
+                    Field { id: copyDest; width: (parent.width - copyGo.width - Tokens.s4) / 2; placeholder: I18n.tr("absolute path inside the container") }
+                    Btn { id: copyGo; text: I18n.tr("COPY"); armed: copySrc.text.length > 0 && copyDest.text.length > 0 && !Podman.busy; onAct: Podman.copyIn(Podman.selectedName, copySrc.text, copyDest.text) }
+                }
+                Row {
                     width: parent.width
                     spacing: Tokens.s2
                     visible: Podman.selected && Podman.selected.state === "running"
@@ -286,12 +313,22 @@ Item {
             text: pod.selectedKey
             color: Tokens.ink; font.family: Tokens.ui; font.pixelSize: 18; font.weight: Font.Medium
         }
+        Row {
+            id: loadBox
+            property bool open: false
+            visible: open && pod.tab === "images"
+            width: parent.width
+            spacing: Tokens.s2
+            Field { id: loadPath; width: parent.width - loadGo.width - Tokens.s2; placeholder: I18n.tr("path to a .tar, .tar.gz or .tgz file") }
+            Btn { id: loadGo; text: I18n.tr("LOAD"); armed: loadPath.text.length > 0 && !Podman.busy; onAct: Podman.loadArchive(loadPath.text) }
+        }
         Flow {
             width: parent.width
             spacing: Tokens.s2
             Btn { visible: pod.tab === "images"; text: I18n.tr("PULL"); onAct: Podman.pullImage(pod.selectedKey) }
             Btn { visible: pod.tab === "images"; text: I18n.tr("PUSH"); onAct: Podman.pushImage(pod.selectedKey) }
             Btn { visible: pod.tab === "images"; text: I18n.tr("REMOVE"); onAct: Podman.removeImage(pod.selectedKey) }
+            Btn { visible: pod.tab === "images"; text: I18n.tr("LOAD FROM TAR"); onAct: loadBox.open = !loadBox.open }
             Btn { visible: pod.tab === "pods"; text: I18n.tr("START"); onAct: Podman.podAction("start", pod.selectedKey) }
             Btn { visible: pod.tab === "pods"; text: I18n.tr("STOP"); onAct: Podman.podAction("stop", pod.selectedKey) }
             Btn { visible: pod.tab === "pods"; text: I18n.tr("RESTART"); onAct: Podman.podAction("restart", pod.selectedKey) }

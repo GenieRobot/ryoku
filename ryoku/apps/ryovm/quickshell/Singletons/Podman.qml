@@ -230,6 +230,64 @@ Singleton {
         }
     }
 
+    // ---- registry search: results on the Images tab ------------------------
+    property var searchResults: []
+    property string searchTerm: ""
+
+    function search(term) {
+        searchTerm = term || "";
+        if (searchTerm.length === 0) { searchResults = []; return; }
+        searchProc.command = ["ryopod", "search", searchTerm];
+        searchProc.running = true;
+    }
+
+    // Load a local image archive from a path the user picked (validated by ryopod).
+    function loadArchive(path) {
+        loadProc.target = path;
+        loadProc.command = ["ryopod", "load", path];
+        loadProc.running = true;
+    }
+
+    // Copy one host file into the selected container at an absolute path.
+    function copyIn(name, hostPath, dest) {
+        cpProc.target = name;
+        cpProc.command = ["ryopod", "cp-in", name, hostPath, dest];
+        cpProc.running = true;
+    }
+
+    Process {
+        id: searchProc
+        stdout: StdioCollector {
+            onStreamFinished: { try { root.searchResults = JSON.parse(this.text) || []; } catch (e) { root.searchResults = []; } }
+        }
+        stderr: StdioCollector { onStreamFinished: { if (this.text.trim().length > 0) root.setStatus("search failed: " + root.errorMessage(this.text), true); } }
+    }
+    Process {
+        id: loadProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("loading " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "loaded " + target : "load failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("load " + target + (code === 0 ? " ok" : " failed"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { loadProc.errorText = root.errorMessage(this.text); } }
+    }
+    Process {
+        id: cpProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("copying into " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "copied into " + target : "copy into " + target + " failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("copy into " + target + (code === 0 ? " ok" : " failed"));
+        }
+        stderr: StdioCollector { onStreamFinished: { cpProc.errorText = root.errorMessage(this.text); } }
+    }
+
     // ---- images, volumes, pods: selection and actions -----------------------
     property string selectedImage: ""
     property string selectedVolume: ""
