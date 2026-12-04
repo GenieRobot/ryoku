@@ -1,3 +1,4 @@
 singleton Vm Vm.qml
 singleton Remotes Remotes.qml
 singleton Lg Lg.qml
+singleton Podman Podman.qml

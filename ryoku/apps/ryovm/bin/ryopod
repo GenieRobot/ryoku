@@ -355,6 +355,52 @@ def cmd_pull(image):
         conn.close()
 
 
+
+# ---- volumes and pods ------------------------------------------------------
+
+def cmd_volumes():
+    status, raw = call("GET", "libpod/volumes/json")
+    expect(status, raw, what="volumes")
+    out = []
+    for v in json.loads(raw):
+        out.append({"name": v.get("Name", ""), "driver": v.get("Driver", ""),
+                    "mountpoint": v.get("Mountpoint", ""), "created": v.get("CreatedAt", "")})
+    emit(out)
+
+
+def cmd_volume_remove(name):
+    check_name(name)
+    status, raw = call("DELETE", f"libpod/volumes/{name}", query={"force": "false"})
+    expect(status, raw, ok=(200, 204), what="volume remove")
+    emit({"ok": True, "action": "volume-remove", "name": name})
+
+
+def cmd_pods():
+    status, raw = call("GET", "libpod/pods/json")
+    expect(status, raw, what="pods")
+    out = []
+    for p in json.loads(raw):
+        out.append({"id": (p.get("Id") or "")[:12], "name": p.get("Name", ""),
+                    "status": p.get("Status", ""), "containers": len(p.get("Containers") or [])})
+    emit(out)
+
+
+def cmd_pod_remove(name):
+    check_name(name)
+    status, raw = call("DELETE", f"libpod/pods/{name}", query={"force": "false"})
+    expect(status, raw, ok=(200, 204), what="pod remove")
+    emit({"ok": True, "action": "pod-remove", "name": name})
+
+
+def cmd_pod_action(name, action):
+    check_name(name)
+    if action not in ("start", "stop", "restart", "pause", "unpause"):
+        fail("action not allowed")
+    status, raw = call("POST", f"libpod/pods/{name}/{action}")
+    expect(status, raw, ok=(200, 204, 304), what=f"pod {action}")
+    emit({"ok": True, "action": f"pod-{action}", "name": name})
+
+
 # ---- dispatch --------------------------------------------------------------
 
 VERBS = {
@@ -376,6 +422,11 @@ VERBS = {
     "image-remove": (cmd_image_remove, 1, 1),
     "search": (cmd_search, 1, 1),
     "pull": (cmd_pull, 1, 1),
+    "volumes": (cmd_volumes, 0, 0),
+    "volume-remove": (cmd_volume_remove, 1, 1),
+    "pods": (cmd_pods, 0, 0),
+    "pod-remove": (cmd_pod_remove, 1, 1),
+    "pod-action": (cmd_pod_action, 2, 2),
 }
 
 
