@@ -217,6 +217,106 @@ Singleton {
         }
     }
 
+    // ---- terminal tools: fixed commands, names passed as arguments, never spliced ----
+    // Same pattern as Remotes.qml: a fixed sh -c string that reads its arguments from $1.
+    function openLogs(name) {
+        openTerminal.command = ["sh", "-c",
+            "exec \"${TERMINAL:-kitty}\" --class=dev.ryoku.ryovm_logs -e sh -c 'podman logs -f --tail 200 \"$1\"; printf \"\\n-- press enter to close --\"; read _' ryovm-logs \"$1\"",
+            "ryovm-logs", name];
+        openTerminal.running = true;
+    }
+
+    function openShell(name) {
+        openTerminal.command = ["sh", "-c",
+            "exec \"${TERMINAL:-kitty}\" --class=dev.ryoku.ryovm_shell -e sh -c 'podman exec -it \"$1\" sh; printf \"\\n-- press enter to close --\"; read _' ryovm-shell \"$1\"",
+            "ryovm-shell", name];
+        openTerminal.running = true;
+    }
+
+    // Send one command to a running container. The user's text is an argument, so the
+    // container's own shell runs it, and nothing here builds a host shell string from it.
+    function runCommand(name, text) {
+        var argv = JSON.stringify(["sh", "-c", String(text || "")]);
+        execProc.target = name;
+        execProc.command = ["ryopod", "exec", name, argv];
+        execProc.running = true;
+    }
+
+    function pushImage(ref) {
+        pushProc.target = ref;
+        pushProc.command = ["ryopod", "push", ref];
+        pushProc.running = true;
+    }
+
+    function commitContainer(name, ref) {
+        commitProc.target = name;
+        commitProc.command = ["ryopod", "commit", name, ref];
+        commitProc.running = true;
+    }
+
+    // Start or stop the rootless Podman socket for this user. No root: it is a user unit.
+    function daemonAction(action) {
+        if (action !== "start" && action !== "stop") return;
+        daemonProc.command = ["systemctl", "--user", action, "podman.socket"];
+        daemonProc.running = true;
+    }
+
+    Process { id: openTerminal; onExited: (code) => root.logEvent("terminal opened" + (code === 0 ? "" : " (failed)")) }
+
+    Process {
+        id: execProc
+        property string target: ""
+        property string errorText: ""
+        stdout: StdioCollector {
+            onStreamFinished: { root.lastOutput = this.text; }
+        }
+        onStarted: { root.busy = true; root.setStatus("running in " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "ran in " + target : "command failed in " + target + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("exec " + target + (code === 0 ? " ok" : " failed"));
+        }
+        stderr: StdioCollector { onStreamFinished: { execProc.errorText = root.errorMessage(this.text); } }
+    }
+
+    Process {
+        id: pushProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("pushing " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "pushed " + target : "push " + target + " failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("push " + target + (code === 0 ? " ok" : " failed"));
+        }
+        stderr: StdioCollector { onStreamFinished: { pushProc.errorText = root.errorMessage(this.text); } }
+    }
+
+    Process {
+        id: commitProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("committing " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "committed " + target : "commit " + target + " failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("commit " + target + (code === 0 ? " ok" : " failed"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { commitProc.errorText = root.errorMessage(this.text); } }
+    }
+
+    Process {
+        id: daemonProc
+        onExited: (code) => {
+            root.setStatus(code === 0 ? "podman socket updated" : "podman socket change failed", code !== 0);
+            root.logEvent("podman socket " + (code === 0 ? "changed" : "change failed"));
+            root.refresh();
+        }
+    }
+
+    property string lastOutput: ""
+
     // The helper reports failures as {"error": "..."} on stderr. Show only the message.
     function errorMessage(raw) {
         var text = String(raw || "").trim();
