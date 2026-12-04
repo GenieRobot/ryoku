@@ -25,10 +25,10 @@ Item {
 
     readonly property var groups: [
         { name: I18n.tr("OVERVIEW"), items: [ { key: "dashboard", name: I18n.tr("Dashboard") } ] },
-        { name: I18n.tr("FLEET"), items: [ { key: "machines", name: I18n.tr("Machines") }, { key: "remotes", name: I18n.tr("Remotes") }, { key: "passthrough", name: I18n.tr("Looking Glass") } ] },
+        { name: I18n.tr("FLEET"), items: [ { key: "containers", name: I18n.tr("Containers") }, { key: "machines", name: I18n.tr("Machines") }, { key: "remotes", name: I18n.tr("Remotes") }, { key: "passthrough", name: I18n.tr("Looking Glass") } ] },
         { name: I18n.tr("EXPERIMENTAL"), items: [ { key: "consoles", name: I18n.tr("Consoles") } ] }
     ]
-    readonly property var jpName: ({ "dashboard": "一覧", "machines": "仮想", "remotes": "遠隔", "passthrough": "透過", "consoles": "接續" })
+    readonly property var jpName: ({ "dashboard": "一覧", "containers": "容器", "machines": "仮想", "remotes": "遠隔", "passthrough": "透過", "consoles": "接續" })
 
     Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Tokens.line }
 

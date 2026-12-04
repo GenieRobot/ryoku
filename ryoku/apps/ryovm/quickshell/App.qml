@@ -17,14 +17,15 @@ Rectangle {
     implicitHeight: 760
     color: Tokens.paper
 
-    property string section: "dashboard"     // dashboard | machines | remotes | passthrough | consoles
+    property string section: "dashboard"     // dashboard | containers | machines | remotes | passthrough | consoles
     property bool settingsOpen: false
     property bool logOpen: false
 
     focus: true
     onSectionChanged: app.refocus()
     function refocus() {
-        if (app.section === "machines") machines.forceActiveFocus();
+        if (app.section === "containers") containers.forceActiveFocus();
+        else if (app.section === "machines") machines.forceActiveFocus();
         else if (app.section === "remotes") remotes.forceActiveFocus();
         else if (app.section === "consoles") consoles.forceActiveFocus();
         else if (app.section === "dashboard") dashboard.forceActiveFocus();
@@ -40,10 +41,11 @@ Rectangle {
     }
     Shortcut { sequence: "Ctrl+Q"; onActivated: app.requestQuit() }
     Shortcut { sequence: "Ctrl+1"; onActivated: app.section = "dashboard" }
-    Shortcut { sequence: "Ctrl+2"; onActivated: app.section = "machines" }
-    Shortcut { sequence: "Ctrl+3"; onActivated: app.section = "remotes" }
-    Shortcut { sequence: "Ctrl+4"; onActivated: app.section = "passthrough" }
-    Shortcut { sequence: "Ctrl+5"; onActivated: app.section = "consoles" }
+    Shortcut { sequence: "Ctrl+2"; onActivated: app.section = "containers" }
+    Shortcut { sequence: "Ctrl+3"; onActivated: app.section = "machines" }
+    Shortcut { sequence: "Ctrl+4"; onActivated: app.section = "remotes" }
+    Shortcut { sequence: "Ctrl+5"; onActivated: app.section = "passthrough" }
+    Shortcut { sequence: "Ctrl+6"; onActivated: app.section = "consoles" }
     Shortcut { sequence: "Ctrl+L"; onActivated: app.logOpen = !app.logOpen }
     Shortcut { sequence: "Ctrl+N"; onActivated: app.openAddRemote("") }
 
@@ -80,7 +82,7 @@ Rectangle {
 
     Component.onCompleted: {
         var s = Quickshell.env("RYOPORT_SECTION");
-        if (s === "dashboard" || s === "machines" || s === "remotes" || s === "passthrough" || s === "consoles") app.section = s;
+        if (s === "dashboard" || s === "containers" || s === "machines" || s === "remotes" || s === "passthrough" || s === "consoles") app.section = s;
         var m = Quickshell.env("RYOVM_START_MODE");
         if (m === "catalog" || m === "instant") app.section = "machines";
         app.refocus();
@@ -116,6 +118,15 @@ Rectangle {
             onOpenRemote: (alias) => { Remotes.select(alias); app.section = "remotes"; }
             onOpenConsole: (id) => { consoles.selectedId = id; app.section = "consoles"; }
             onOpenLog: app.openLog()
+        }
+
+        ContainersPage {
+            id: containers
+            anchors.fill: parent
+            active: app.section === "containers"
+            opacity: active ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Tokens.swap; easing.type: Tokens.ease } }
         }
 
         Machines {
