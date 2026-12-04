@@ -243,6 +243,45 @@ Item {
         return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
     }
 
+    // Hold to confirm: press and hold for 3 seconds. The fill grows across the button
+    // while held and drains on early release, like the control window's power buttons.
+    // The fill lives on the button itself, so a Flow reflow does not reset it.
+    component HoldDelete: Btn {
+        id: hd
+        property string idleText: ""
+        property string confirmText: ""
+        property real holdProgress: 0
+        signal confirmed()
+        text: holdProgress > 0 ? confirmText : idleText
+        primary: holdProgress > 0
+
+        Rectangle {
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 1 }
+            width: Math.max(0, (parent.width - 2) * hd.holdProgress)
+            color: Tokens.tint16
+            radius: Tokens.radius
+            z: -1
+        }
+        TapHandler {
+            enabled: hd.armed
+            onPressedChanged: {
+                if (pressed) { drain.stop(); fill.restart(); }
+                else if (hd.holdProgress < 1) { fill.stop(); drain.restart(); }
+            }
+        }
+        NumberAnimation {
+            id: fill
+            target: hd; property: "holdProgress"; to: 1; duration: 3000
+            easing.type: Easing.Linear
+            onFinished: { hd.holdProgress = 0; hd.confirmed(); }
+        }
+        NumberAnimation {
+            id: drain
+            target: hd; property: "holdProgress"; to: 0; duration: Tokens.move
+            easing.type: Tokens.ease
+        }
+    }
+
     // The status dot: white circle when idle or off, green dot when running. Same
     // size in both states, as asked.
     component EngineButton: Btn {
