@@ -51,7 +51,10 @@ Singleton {
         eventLog = next;
     }
 
+    property var stats: []
+
     function refresh() {
+        statsProc.running = false; statsProc.running = true;
         listProc.running = false; listProc.running = true;
         imagesProc.running = false; imagesProc.running = true;
         volumesProc.running = false; volumesProc.running = true;
@@ -131,6 +134,16 @@ Singleton {
         id: reconnect
         interval: 5000
         onTriggered: { eventsProc.running = true; root.refresh(); }
+    }
+
+    // Live stats for running containers, read on each refresh (an engine event),
+    // not on a timer.
+    Process {
+        id: statsProc
+        command: ["ryopod", "stats"]
+        stdout: StdioCollector {
+            onStreamFinished: { try { root.stats = JSON.parse(this.text) || []; } catch (e) { root.stats = []; } }
+        }
     }
 
     // ---- readers ---------------------------------------------------------

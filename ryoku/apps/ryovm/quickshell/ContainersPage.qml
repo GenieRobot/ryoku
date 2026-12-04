@@ -84,6 +84,7 @@ Item {
         spacing: Tokens.s1
         Repeater {
             model: [
+                { key: "status", label: I18n.tr("STATUS") },
                 { key: "containers", label: I18n.tr("CONTAINERS") },
                 { key: "images", label: I18n.tr("IMAGES") },
                 { key: "volumes", label: I18n.tr("VOLUMES") },
@@ -120,6 +121,16 @@ Item {
         color: Tokens.inkMuted; font.family: Tokens.ui; font.pixelSize: 13
     }
 
+    // ---- status dashboard: the counts and live meters -----------------------
+    DashboardContainers {
+        id: statusView
+        anchors { top: tabs.bottom; left: parent.left; right: parent.right; bottom: statusLine.top }
+        anchors.leftMargin: Tokens.s6; anchors.rightMargin: Tokens.s6
+        anchors.topMargin: Tokens.s4; anchors.bottomMargin: Tokens.s4
+        visible: pod.tab === "status" && pod.engine === "podman"
+        active: pod.active
+    }
+
     // ---- body: list left, detail right -------------------------------------
     // Podman's lists come from the singleton; Docker's from its root-backed reads.
     // pg-dev stays listed like any container, with its own state.
@@ -134,7 +145,7 @@ Item {
         anchors { top: tabs.bottom; left: parent.left; right: parent.right; bottom: statusLine.top }
         anchors.leftMargin: Tokens.s6; anchors.rightMargin: Tokens.s6
         anchors.topMargin: Tokens.s4; anchors.bottomMargin: Tokens.s4
-        visible: pod.engine === "podman" ? Podman.engineOk : true
+        visible: pod.tab !== "status" && (pod.engine === "podman" ? Podman.engineOk : true)
 
         // list
         ListView {

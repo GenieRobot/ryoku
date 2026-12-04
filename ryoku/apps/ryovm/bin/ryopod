@@ -507,6 +507,27 @@ def cmd_push(image):
         conn.close()
 
 
+
+def cmd_stats():
+    """One sample of live stats for every running container, as JSON. The page
+    asks again on each engine event, so nothing here polls."""
+    status, raw = call("GET", "libpod/containers/stats", query={"stream": "false", "all": "false"})
+    expect(status, raw, what="stats")
+    data = json.loads(raw) if raw.strip() else {}
+    rows = []
+    for item in (data.get("Stats") or []) if isinstance(data, dict) else []:
+        rows.append({"name": item.get("Name", ""), "cpu": round(float(item.get("CPU", 0) or 0), 2),
+                     "mem_used": int(item.get("MemUsage", 0) or 0), "mem_limit": int(item.get("MemLimit", 0) or 0),
+                     "mem_percent": round(float(item.get("MemPerc", 0) or 0), 2),
+                     "net_rx": int(item.get("NetInput", 0) or 0), "net_tx": int(item.get("NetOutput", 0) or 0),
+                     "block_read": int(item.get("BlockInput", 0) or 0), "block_write": int(item.get("BlockOutput", 0) or 0),
+                     "pids": int(item.get("PIDs", 0) or 0)})
+    if not rows and isinstance(data, list):
+        for item in data:
+            rows.append({"name": item.get("name", ""), "cpu": round(float(item.get("cpu_stats", {}).get("cpu_usage", {}).get("total_usage", 0) or 0), 2)})
+    emit(rows)
+
+
 # ---- dispatch --------------------------------------------------------------
 
 VERBS = {
@@ -537,6 +558,7 @@ VERBS = {
     "exec": (cmd_exec, 2, 2),
     "commit": (cmd_commit, 2, 2),
     "push": (cmd_push, 1, 1),
+    "stats": (cmd_stats, 0, 0),
 }
 
 
