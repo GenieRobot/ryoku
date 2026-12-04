@@ -20,3 +20,12 @@
 | Helper | `ryoku/apps/ryovm/bin/ryodocker`, allowlisted verbs only | Same pattern as `ryopod`; no caller flags reach docker |
 | Polkit action | `org.ryoku.ryovm.docker`, `auth_admin_keep` (one prompt, cached by polkit) | One dialog per session, as requested |
 | Install of the policy | Ryoku package file, owned by the package; not edited in this checkout | Privileged file needs the package owner's review |
+
+## Docker group membership (resolved)
+
+The user was in the `docker` group, which is root-equivalent (any process run as
+the user can reach the Docker socket). It was removed with `gpasswd -d` through the
+system polkit prompt. A new login cannot reach `/var/run/docker.sock`
+(`root:docker`, mode 0660). Docker actions must now go through
+`pkexec /usr/bin/ryodocker`, and that needs the polkit policy and the helper
+installed by the package (not done here).
