@@ -166,8 +166,11 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     onClicked: {
-                        if (pod.engine === "podman") Podman.select(row.nm);
-                        else Docker.selectedName = row.nm;
+                        if (pod.engine !== "podman") { Docker.selectedName = row.nm; return; }
+                        if (pod.tab === "containers") Podman.select(row.nm);
+                        else if (pod.tab === "images") Podman.selectImage(row.nm);
+                        else if (pod.tab === "volumes") Podman.selectVolume(row.nm);
+                        else if (pod.tab === "pods") Podman.selectPod(row.nm);
                     }
                 }
             }
@@ -241,6 +244,43 @@ Item {
                 }
             }
         }
+    }
+
+    // ---- image, volume and pod detail panes -------------------------------
+    // Shown for the selected row in those tabs. Push and pull go through ryopod.
+    Column {
+        id: otherDetail
+        anchors { left: list.right; leftMargin: Tokens.s5; right: parent.right; top: parent.top; bottom: parent.bottom }
+        spacing: Tokens.s4
+        visible: pod.engine === "podman" && pod.tab !== "containers" && pod.selectedKey.length > 0
+
+        Text {
+            width: parent.width; wrapMode: Text.WrapAnywhere
+            text: pod.selectedKey
+            color: Tokens.ink; font.family: Tokens.ui; font.pixelSize: 18; font.weight: Font.Medium
+        }
+        Flow {
+            width: parent.width
+            spacing: Tokens.s2
+            Btn { visible: pod.tab === "images"; text: I18n.tr("PULL"); onAct: Podman.pullImage(pod.selectedKey) }
+            Btn { visible: pod.tab === "images"; text: I18n.tr("PUSH"); onAct: Podman.pushImage(pod.selectedKey) }
+            Btn { visible: pod.tab === "images"; text: I18n.tr("REMOVE"); onAct: Podman.removeImage(pod.selectedKey) }
+            Btn { visible: pod.tab === "pods"; text: I18n.tr("START"); onAct: Podman.podAction("start", pod.selectedKey) }
+            Btn { visible: pod.tab === "pods"; text: I18n.tr("STOP"); onAct: Podman.podAction("stop", pod.selectedKey) }
+            Btn { visible: pod.tab === "pods"; text: I18n.tr("RESTART"); onAct: Podman.podAction("restart", pod.selectedKey) }
+            Btn { visible: pod.tab === "pods"; text: I18n.tr("PAUSE"); onAct: Podman.podAction("pause", pod.selectedKey) }
+            Btn { visible: pod.tab === "pods"; text: I18n.tr("UNPAUSE"); onAct: Podman.podAction("unpause", pod.selectedKey) }
+            HoldDelete { visible: pod.tab === "pods" || pod.tab === "volumes"; idleText: I18n.tr("DELETE"); confirmText: I18n.tr("HOLD TO DELETE")
+                onConfirmed: pod.tab === "pods" ? Podman.removePod(pod.selectedKey) : Podman.removeVolume(pod.selectedKey) }
+        }
+    }
+
+    // the key of the selected row on the image, volume and pod tabs
+    readonly property string selectedKey: {
+        if (pod.tab === "images") return Podman.selectedImage;
+        if (pod.tab === "volumes") return Podman.selectedVolume;
+        if (pod.tab === "pods") return Podman.selectedPod;
+        return "";
     }
 
     function rowName(m) {

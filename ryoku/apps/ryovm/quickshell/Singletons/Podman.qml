@@ -217,6 +217,115 @@ Singleton {
         }
     }
 
+    // ---- images, volumes, pods: selection and actions -----------------------
+    property string selectedImage: ""
+    property string selectedVolume: ""
+    property string selectedPod: ""
+
+    function selectImage(ref) { selectedImage = ref || ""; }
+    function selectVolume(name) { selectedVolume = name || ""; }
+    function selectPod(name) { selectedPod = name || ""; }
+
+    function pullImage(ref) {
+        pullProc.target = ref;
+        pullProc.command = ["ryopod", "pull", ref];
+        pullProc.running = true;
+    }
+
+    function removeImage(ref) {
+        imageRemoveProc.target = ref;
+        imageRemoveProc.command = ["ryopod", "image-remove", ref];
+        imageRemoveProc.running = true;
+    }
+
+    function removeVolume(name) {
+        volumeRemoveProc.target = name;
+        volumeRemoveProc.command = ["ryopod", "volume-remove", name];
+        volumeRemoveProc.running = true;
+    }
+
+    function removePod(name) {
+        podRemoveProc.target = name;
+        podRemoveProc.command = ["ryopod", "pod-remove", name];
+        podRemoveProc.running = true;
+    }
+
+    function podAction(verb, name) {
+        podActionProc.target = name;
+        podActionProc.command = ["ryopod", "pod-action", name, verb];
+        podActionProc.running = true;
+    }
+
+    // One Process per write, each with its own status. They share one pattern.
+    Process {
+        id: pullProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("pulling " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "pulled " + target : "pull " + target + " failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("pull " + target + (code === 0 ? " ok" : " failed"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { pullProc.errorText = root.errorMessage(this.text); } }
+    }
+    Process {
+        id: imageRemoveProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("removing " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            if (code === 0 && root.selectedImage === target) root.selectedImage = "";
+            root.setStatus(code === 0 ? "removed " + target : "remove " + target + " refused" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("remove image " + target + (code === 0 ? " ok" : " refused"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { imageRemoveProc.errorText = root.errorMessage(this.text); } }
+    }
+    Process {
+        id: volumeRemoveProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("removing volume " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            if (code === 0 && root.selectedVolume === target) root.selectedVolume = "";
+            root.setStatus(code === 0 ? "removed volume " + target : "volume " + target + " refused" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("remove volume " + target + (code === 0 ? " ok" : " refused"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { volumeRemoveProc.errorText = root.errorMessage(this.text); } }
+    }
+    Process {
+        id: podRemoveProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("removing pod " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            if (code === 0 && root.selectedPod === target) root.selectedPod = "";
+            root.setStatus(code === 0 ? "removed pod " + target : "pod " + target + " remove failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("remove pod " + target + (code === 0 ? " ok" : " failed"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { podRemoveProc.errorText = root.errorMessage(this.text); } }
+    }
+    Process {
+        id: podActionProc
+        property string target: ""
+        property string errorText: ""
+        onStarted: { root.busy = true; root.setStatus("pod " + target + "...", false); errorText = ""; }
+        onExited: (code) => {
+            root.busy = false;
+            root.setStatus(code === 0 ? "pod " + target + " done" : "pod " + target + " failed" + (errorText ? ": " + errorText : ""), code !== 0);
+            root.logEvent("pod " + target + (code === 0 ? " ok" : " failed"));
+            root.refresh();
+        }
+        stderr: StdioCollector { onStreamFinished: { podActionProc.errorText = root.errorMessage(this.text); } }
+    }
+
     // ---- terminal tools: fixed commands, names passed as arguments, never spliced ----
     // Same pattern as Remotes.qml: a fixed sh -c string that reads its arguments from $1.
     function openLogs(name) {
