@@ -100,6 +100,9 @@ Singleton {
     readonly property color sun: role("primary", "#e2342a")
     readonly property color sunDeep: Qt.darker(sun, 1.3)
     readonly property color alert: "#e2342a"
+    // ok is a fixed status green, like alert: a running state reads the same under
+    // every wallpaper palette.
+    readonly property color ok: "#3fb950"
 
     // ── type ─────────────────────────────────────────────────────────────
     readonly property string display: "Fraunces"

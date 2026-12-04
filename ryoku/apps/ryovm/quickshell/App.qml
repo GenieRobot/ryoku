@@ -40,12 +40,11 @@ Rectangle {
         else e.accepted = false;
     }
     Shortcut { sequence: "Ctrl+Q"; onActivated: app.requestQuit() }
-    Shortcut { sequence: "Ctrl+1"; onActivated: app.section = "dashboard" }
-    Shortcut { sequence: "Ctrl+2"; onActivated: app.section = "containers" }
-    Shortcut { sequence: "Ctrl+3"; onActivated: app.section = "machines" }
-    Shortcut { sequence: "Ctrl+4"; onActivated: app.section = "remotes" }
-    Shortcut { sequence: "Ctrl+5"; onActivated: app.section = "passthrough" }
-    Shortcut { sequence: "Ctrl+6"; onActivated: app.section = "consoles" }
+    Shortcut { sequence: "Ctrl+1"; onActivated: app.section = "containers" }
+    Shortcut { sequence: "Ctrl+2"; onActivated: app.section = "machines" }
+    Shortcut { sequence: "Ctrl+3"; onActivated: app.section = "remotes" }
+    Shortcut { sequence: "Ctrl+4"; onActivated: app.section = "passthrough" }
+    Shortcut { sequence: "Ctrl+5"; onActivated: app.section = "consoles" }
     Shortcut { sequence: "Ctrl+L"; onActivated: app.logOpen = !app.logOpen }
     Shortcut { sequence: "Ctrl+N"; onActivated: app.openAddRemote("") }
 

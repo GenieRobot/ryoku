@@ -39,14 +39,16 @@ Item {
         EngineButton {
             label: I18n.tr("Podman")
             selected: pod.engine === "podman"
+            // Green while at least one container runs; idle when the engine is up and none run.
             dot: Podman.dotState
             onAct: pod.engine = "podman"
         }
         EngineButton {
             label: I18n.tr("Docker")
             selected: pod.engine === "docker"
-            // Docker's dot is set once the root-backed status read lands; until then idle.
-            dot: "idle"
+            // Green while the Docker daemon runs (no containers needed). Idle when the
+            // daemon is down, or when its status is not read yet.
+            dot: Docker.dotState
             onAct: pod.engine = "docker"
         }
         Btn {
@@ -102,6 +104,145 @@ Item {
         color: Tokens.inkMuted; font.family: Tokens.ui; font.pixelSize: 13
     }
 
+    // ---- body: list left, detail right -------------------------------------
+    // Podman's lists come from the singleton; Docker's from its root-backed reads.
+    // pg-dev stays listed like any container, with its own state.
+    readonly property var rows: pod.engine === "podman"
+        ? (pod.tab === "containers" ? Podman.containers : pod.tab === "images" ? Podman.images
+            : pod.tab === "volumes" ? Podman.volumes : Podman.pods)
+        : (pod.tab === "containers" ? Docker.containers : pod.tab === "images" ? Docker.images
+            : pod.tab === "volumes" ? Docker.volumes : [])
+
+    Item {
+        id: body
+        anchors { top: tabs.bottom; left: parent.left; right: parent.right; bottom: statusLine.top }
+        anchors.leftMargin: Tokens.s6; anchors.rightMargin: Tokens.s6
+        anchors.topMargin: Tokens.s4; anchors.bottomMargin: Tokens.s4
+        visible: pod.engine === "podman" ? Podman.engineOk : true
+
+        // list
+        ListView {
+            id: list
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: Math.min(360, parent.width * 0.42)
+            clip: true
+            spacing: Tokens.s1
+            model: pod.rows
+            ScrollBar.vertical: ScrollRail { policy: ScrollBar.AsNeeded }
+            delegate: Rectangle {
+                id: row
+                required property var modelData
+                readonly property string nm: pod.rowName(modelData)
+                readonly property bool sel: pod.engine === "podman" ? Podman.selectedName === nm : Docker.selectedName === nm
+                readonly property bool running: pod.rowRunning(modelData)
+                width: list.width
+                height: 52
+                radius: Tokens.radius
+                color: row.sel ? Tokens.tint10 : "transparent"
+                border.width: Tokens.border
+                border.color: row.sel ? Tokens.lineStrong : Tokens.line
+
+                // a small dot: green when running, white circle otherwise
+                Rectangle {
+                    id: rdot
+                    anchors { left: parent.left; leftMargin: Tokens.s4; verticalCenter: parent.verticalCenter }
+                    width: 8; height: 8; radius: 4
+                    color: row.running ? Tokens.ok : Tokens.bone
+                }
+                Column {
+                    anchors { left: rdot.right; leftMargin: Tokens.s3; right: parent.right; rightMargin: Tokens.s4; verticalCenter: parent.verticalCenter }
+                    spacing: 2
+                    Text {
+                        width: parent.width; elide: Text.ElideRight
+                        text: row.nm
+                        color: Tokens.ink; font.family: Tokens.ui; font.pixelSize: 13; font.weight: Font.Medium
+                    }
+                    Text {
+                        width: parent.width; elide: Text.ElideRight
+                        text: pod.rowSub(row.modelData)
+                        color: Tokens.inkMuted; font.family: Tokens.mono; font.pixelSize: 10
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        if (pod.engine === "podman") Podman.select(row.nm);
+                        else Docker.selectedName = row.nm;
+                    }
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: list.count === 0
+                text: pod.engine === "docker" && !Docker.setUp
+                    ? I18n.tr("Docker is not set up yet. Its actions run through the system password prompt.")
+                    : I18n.tr("Nothing here yet.")
+                color: Tokens.inkMuted; font.family: Tokens.ui; font.pixelSize: 13
+                wrapMode: Text.WordWrap; width: list.width - Tokens.s6
+                horizontalAlignment: Text.AlignHCenter
+            }
+        }
+
+        // detail
+        Item {
+            id: detail
+            anchors { left: list.right; leftMargin: Tokens.s5; right: parent.right; top: parent.top; bottom: parent.bottom }
+            Column {
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                spacing: Tokens.s4
+                visible: pod.engine === "podman" && Podman.selected !== null && pod.tab === "containers"
+
+                Text {
+                    text: Podman.selectedName
+                    color: Tokens.ink; font.family: Tokens.ui; font.pixelSize: 20; font.weight: Font.Medium
+                }
+                Flow {
+                    width: parent.width
+                    spacing: Tokens.s2
+                    Btn { text: I18n.tr("START"); visible: Podman.selected && Podman.selected.state !== "running"; onAct: Podman.act("start", Podman.selectedName) }
+                    Btn { text: I18n.tr("STOP"); visible: Podman.selected && Podman.selected.state === "running"; onAct: Podman.act("stop", Podman.selectedName) }
+                    Btn { text: I18n.tr("RESTART"); visible: Podman.selected && Podman.selected.state === "running"; onAct: Podman.act("restart", Podman.selectedName) }
+                    HoldDelete {
+                        idleText: I18n.tr("DELETE")
+                        confirmText: I18n.tr("HOLD TO DELETE")
+                        onConfirmed: Podman.removeContainer(Podman.selectedName)
+                    }
+                }
+                Text {
+                    width: parent.width; wrapMode: Text.WordWrap
+                    text: (Podman.selected ? Podman.selected.image + "  ·  " + Podman.selected.state + "  ·  " + Podman.selected.status : "")
+                    color: Tokens.inkMuted; font.family: Tokens.mono; font.pixelSize: 11
+                }
+            }
+        }
+    }
+
+    function rowName(m) {
+        if (!m) return "";
+        if (pod.tab === "containers") return m.name || "";
+        if (pod.tab === "images") return (m.tags && m.tags.length ? m.tags[0] : m.id || "");
+        if (pod.tab === "volumes") return m.name || "";
+        return m.name || "";
+    }
+    function rowRunning(m) {
+        if (pod.engine === "podman" && pod.tab === "containers") return m.state === "running";
+        if (pod.engine === "docker" && pod.tab === "containers") return String(m.State || "").toLowerCase() === "running";
+        return false;
+    }
+    function rowSub(m) {
+        if (pod.tab === "containers") return pod.engine === "podman" ? (m.image || "") : (m.Image || "");
+        if (pod.tab === "images") return m.size !== undefined ? pod.human(m.size) : "";
+        if (pod.tab === "pods") return (m.containers || 0) + " containers  ·  " + (m.status || "");
+        return m.driver || "";
+    }
+    function human(bytes) {
+        var v = Number(bytes) || 0;
+        var units = ["B", "KB", "MB", "GB", "TB"];
+        var i = 0;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
+    }
+
     // The status dot: white circle when idle or off, green dot when running. Same
     // size in both states, as asked.
     component EngineButton: Btn {
@@ -115,7 +256,7 @@ Item {
         Rectangle {
             anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 10 }
             width: 8; height: 8; radius: 4
-            color: eb.dot === "running" ? "#3fb950" : eb.dot === "idle" ? Tokens.bone : "transparent"
+            color: eb.dot === "running" ? Tokens.ok : eb.dot === "idle" ? Tokens.bone : "transparent"
             border.width: eb.dot === "off" ? 1 : 0
             border.color: Tokens.inkFaint
         }
