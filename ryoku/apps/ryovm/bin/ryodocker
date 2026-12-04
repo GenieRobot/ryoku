@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+# ryodocker: the Docker side of the Containers page, run as root.
+#
+# The page starts this through pkexec, so the system polkit dialog asks for the
+# password. The app never sees it. Only the verbs below are accepted, every
+# argument is validated, and no caller flag reaches the docker CLI.
+#
+# Usage: ryodocker <verb> [args]   (JSON out; errors on stderr, exit 1)
+import json
+import re
+import subprocess
+import sys
+
+DOCKER = "/usr/bin/docker"
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,199}$")
+RESTART = ("no", "on-failure", "unless-stopped", "always")
+CONTAINER_ACTIONS = ("start", "stop", "restart", "pause", "unpause")
+
+
+def fail(msg, code=1):
+    sys.stderr.write(json.dumps({"error": msg}) + "\n")
+    sys.exit(code)
+
+
+def name(v):
+    if not NAME_RE.match(v or ""):
+        fail("invalid name")
+    return v
+
+
+def ref(v):
+    if not REF_RE.match(v or ""):
+        fail("invalid image reference")
+    return v
+
+
+def docker(*args):
+    """Run docker with a fixed argument vector. Returns stdout text."""
+    try:
+        out = subprocess.run([DOCKER, *args], capture_output=True, text=True, timeout=600)
+    except FileNotFoundError:
+        fail("docker is not installed")
+    if out.returncode != 0:
+        fail((out.stderr or out.stdout).strip()[:300] or f"docker {args[0]} failed")
+    return out.stdout
+
+
+def jlines(text):
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def cmd_daemon(action):
+    if action not in ("start", "stop"):
+        fail("action not allowed")
+    subprocess.run(["systemctl", action, "docker.service"], capture_output=True, text=True)
+    out = subprocess.run(["systemctl", "is-active", "docker.service"], capture_output=True, text=True)
+    print(json.dumps({"ok": True, "daemon": out.stdout.strip()}))
+
+
+def cmd_status():
+    out = subprocess.run(["systemctl", "is-active", "docker.service"], capture_output=True, text=True)
+    print(json.dumps({"daemon": out.stdout.strip()}))
+
+
+def cmd_containers():
+    print(json.dumps(jlines(docker("ps", "-a", "--no-trunc", "--format", "{{json .}}"))))
+
+
+def cmd_container_action(name_, action):
+    name(name_)
+    if action not in CONTAINER_ACTIONS:
+        fail("action not allowed")
+    docker(action, name_)
+    print(json.dumps({"ok": True, "action": action, "name": name_}))
+
+
+def cmd_container_delete(name_):
+    name(name_)
+    docker("rm", name_)
+    print(json.dumps({"ok": True, "action": "delete", "name": name_}))
+
+
+def cmd_logs(name_, tail="200"):
+    name(name_)
+    if not tail.isdigit() or int(tail) > 5000:
+        fail("tail must be a number up to 5000")
+    print(docker("logs", "--tail", tail, name_), end="")
+
+
+def cmd_images():
+    print(json.dumps(jlines(docker("images", "--no-trunc", "--format", "{{json .}}"))))
+
+
+def cmd_image_remove(ref_):
+    ref(ref_)
+    docker("rmi", ref_)
+    print(json.dumps({"ok": True, "action": "image-remove", "image": ref_}))
+
+
+def cmd_pull(ref_):
+    ref(ref_)
+    docker("pull", ref_)
+    print(json.dumps({"ok": True, "action": "pull", "image": ref_}))
+
+
+def cmd_create(name_, image, restart="no"):
+    name(name_)
+    ref(image)
+    if restart not in RESTART:
+        fail("restart policy not allowed")
+    docker("create", "--name", name_, "--restart", restart, image)
+    docker("start", name_)
+    print(json.dumps({"ok": True, "action": "create", "name": name_}))
+
+
+def cmd_volumes():
+    print(json.dumps(jlines(docker("volume", "ls", "--format", "{{json .}}"))))
+
+
+def cmd_volume_remove(vol):
+    name(vol)
+    docker("volume", "rm", vol)
+    print(json.dumps({"ok": True, "action": "volume-remove", "name": vol}))
+
+
+def cmd_networks():
+    print(json.dumps(jlines(docker("network", "ls", "--format", "{{json .}}"))))
+
+
+VERBS = {
+    "daemon": (cmd_daemon, 1, 1),
+    "status": (cmd_status, 0, 0),
+    "containers": (cmd_containers, 0, 0),
+    "container-action": (cmd_container_action, 2, 2),
+    "container-delete": (cmd_container_delete, 1, 1),
+    "logs": (cmd_logs, 1, 2),
+    "images": (cmd_images, 0, 0),
+    "image-remove": (cmd_image_remove, 1, 1),
+    "pull": (cmd_pull, 1, 1),
+    "create": (cmd_create, 2, 3),
+    "volumes": (cmd_volumes, 0, 0),
+    "volume-remove": (cmd_volume_remove, 1, 1),
+    "networks": (cmd_networks, 0, 0),
+}
+
+
+def main(argv):
+    if not argv or argv[0] not in VERBS:
+        fail("usage: ryodocker " + "|".join(sorted(VERBS)))
+    fn, low, high = VERBS[argv[0]]
+    args = argv[1:]
+    if not (low <= len(args) <= high):
+        fail(f"{argv[0]} takes {low} to {high} argument(s)")
+    fn(*args)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
