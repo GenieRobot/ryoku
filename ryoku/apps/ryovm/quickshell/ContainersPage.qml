@@ -55,10 +55,15 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: "\u2699"
             // Settings: registry, credentials, defaults. Wired in a later step.
-            onAct: pod.settingsRequested()
+            onAct: pod.settingsOpen = true
         }
     }
     signal settingsRequested()
+    property bool settingsOpen: false
+    ContainersSettings {
+        open: pod.settingsOpen
+        onClosed: pod.settingsOpen = false
+    }
 
     // ---- daemon control: start or stop the Podman socket (a user unit) --------
     Row {

@@ -3,3 +3,4 @@ singleton Remotes Remotes.qml
 singleton Lg Lg.qml
 singleton Podman Podman.qml
 singleton Docker Docker.qml
+singleton ContainerSettings ContainerSettings.qml
