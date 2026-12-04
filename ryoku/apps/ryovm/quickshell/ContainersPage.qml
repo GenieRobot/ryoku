@@ -202,11 +202,37 @@ Item {
                     Btn { text: I18n.tr("START"); visible: Podman.selected && Podman.selected.state !== "running"; onAct: Podman.act("start", Podman.selectedName) }
                     Btn { text: I18n.tr("STOP"); visible: Podman.selected && Podman.selected.state === "running"; onAct: Podman.act("stop", Podman.selectedName) }
                     Btn { text: I18n.tr("RESTART"); visible: Podman.selected && Podman.selected.state === "running"; onAct: Podman.act("restart", Podman.selectedName) }
+                    Btn { text: I18n.tr("LOGS"); onAct: Podman.openLogs(Podman.selectedName) }
+                    Btn { text: I18n.tr("SHELL"); visible: Podman.selected && Podman.selected.state === "running"; onAct: Podman.openShell(Podman.selectedName) }
+                    Btn { text: I18n.tr("COMMIT"); onAct: commitBox.open = !commitBox.open }
                     HoldDelete {
                         idleText: I18n.tr("DELETE")
                         confirmText: I18n.tr("HOLD TO DELETE")
                         onConfirmed: Podman.removeContainer(Podman.selectedName)
                     }
+                }
+                Row {
+                    id: commitBox
+                    property bool open: false
+                    visible: open
+                    width: parent.width
+                    spacing: Tokens.s2
+                    Field { id: commitRef; width: parent.width - commitGo.width - Tokens.s2; placeholder: I18n.tr("image name to save as, e.g. registry/name:tag") }
+                    Btn { id: commitGo; text: I18n.tr("COMMIT"); armed: commitRef.text.length > 0 && !Podman.busy; onAct: Podman.commitContainer(Podman.selectedName, commitRef.text) }
+                }
+                Row {
+                    width: parent.width
+                    spacing: Tokens.s2
+                    visible: Podman.selected && Podman.selected.state === "running"
+                    Field { id: cmdField; width: parent.width - cmdGo.width - Tokens.s2; placeholder: I18n.tr("send a command to this container, e.g. ls /") }
+                    Btn { id: cmdGo; text: I18n.tr("RUN"); armed: cmdField.text.length > 0 && !Podman.busy; onAct: Podman.runCommand(Podman.selectedName, cmdField.text) }
+                }
+                Text {
+                    width: parent.width
+                    visible: Podman.lastOutput.length > 0
+                    wrapMode: Text.WrapAnywhere
+                    text: Podman.lastOutput
+                    color: Tokens.inkMuted; font.family: Tokens.mono; font.pixelSize: 11
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap
