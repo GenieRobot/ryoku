@@ -11,3 +11,12 @@
 | Upstream main has no containers code | `git ls-tree` of Ryoku-dev/ryoku main at 0bf11741b | Build from main | Earlier work not recoverable |
 | Repo commit hooks | `.githooks/commit-msg` requires an impact label; `pre-commit` rejects em-dashes and filler | Follow both | Labels: `[ryoku]`, `[docs]`, `[test]` |
 | License | Ryoku repo LICENSE; no vendored Podman code used | Re-implement against the Podman REST API docs | No copyleft code copied |
+
+## Docker root actions (decided)
+
+| Decision | Choice | Why |
+|---|---|---|
+| Root prompt | System polkit dialog, via `pkexec` | The password never passes through the container app or any pipe |
+| Helper | `ryoku/apps/ryovm/bin/ryodocker`, allowlisted verbs only | Same pattern as `ryopod`; no caller flags reach docker |
+| Polkit action | `org.ryoku.ryovm.docker`, `auth_admin_keep` (one prompt, cached by polkit) | One dialog per session, as requested |
+| Install of the policy | Ryoku package file, owned by the package; not edited in this checkout | Privileged file needs the package owner's review |
