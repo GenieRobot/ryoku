@@ -68,8 +68,8 @@ Item {
     // ---- daemon control: start or stop the Podman socket (a user unit) --------
     Row {
         id: daemonRow
-        anchors { top: engines.bottom; right: parent.right }
-        anchors.rightMargin: Tokens.s6; anchors.topMargin: Tokens.s2
+        anchors { top: header.bottom; right: parent.right }
+        anchors.rightMargin: Tokens.s6; anchors.topMargin: Tokens.s4
         spacing: Tokens.s2
         visible: pod.engine === "podman"
         Btn { text: I18n.tr("START SOCKET"); visible: !Podman.engineOk; onAct: Podman.daemonAction("start") }
@@ -134,8 +134,18 @@ Item {
     // ---- body: list left, detail right -------------------------------------
     // Podman's lists come from the singleton; Docker's from its root-backed reads.
     // pg-dev stays listed like any container, with its own state.
+    // Pod infra containers are the pods' internal pause containers, not user containers.
+    readonly property var podmanContainers: {
+        var out = [];
+        for (var i = 0; i < Podman.containers.length; i++) {
+            var c = Podman.containers[i];
+            if (String(c.name || "").endsWith("-infra")) continue;
+            out.push(c);
+        }
+        return out;
+    }
     readonly property var rows: pod.engine === "podman"
-        ? (pod.tab === "containers" ? Podman.containers : pod.tab === "images" ? Podman.images
+        ? (pod.tab === "containers" ? podmanContainers : pod.tab === "images" ? Podman.images
             : pod.tab === "volumes" ? Podman.volumes : Podman.pods)
         : (pod.tab === "containers" ? Docker.containers : pod.tab === "images" ? Docker.images
             : pod.tab === "volumes" ? Docker.volumes : [])
@@ -419,15 +429,35 @@ Item {
         property string label: ""
         property bool selected: false
         property string dot: "off"
-        text: label
+        text: ""
         primary: selected
+        // The dot is a separate item beside the label, not drawn over it. The button
+        // widens to fit it, so the label is never covered.
+        compact: false
+        implicitWidth: dotItem.width + Tokens.s3 + implicitLabelWidth + Tokens.s5 * 2
 
-        Rectangle {
-            anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 10 }
-            width: 8; height: 8; radius: 4
-            color: eb.dot === "running" ? Tokens.ok : eb.dot === "idle" ? Tokens.bone : "transparent"
-            border.width: eb.dot === "off" ? 1 : 0
-            border.color: Tokens.inkFaint
+        // width of the label as the Btn lays it out, for sizing
+        readonly property real implicitLabelWidth: lab2.implicitWidth
+
+        Row {
+            id: content
+            anchors.centerIn: parent
+            spacing: Tokens.s3
+            Rectangle {
+                id: dotItem
+                anchors.verticalCenter: parent.verticalCenter
+                width: 8; height: 8; radius: 4
+                color: eb.dot === "running" ? Tokens.ok : eb.dot === "idle" ? Tokens.bone : "transparent"
+                border.width: eb.dot === "off" ? 1 : 0
+                border.color: Tokens.inkFaint
+            }
+            Text {
+                id: lab2
+                text: eb.label
+                color: eb.primary && eb.armed ? Tokens.inkOnBone : Tokens.ink
+                font.family: Tokens.ui; font.pixelSize: 11; font.weight: Font.Medium
+                font.letterSpacing: Tokens.trackLabel
+            }
         }
     }
 }
