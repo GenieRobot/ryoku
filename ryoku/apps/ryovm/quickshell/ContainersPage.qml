@@ -60,6 +60,17 @@ Item {
     }
     signal settingsRequested()
 
+    // ---- daemon control: start or stop the Podman socket (a user unit) --------
+    Row {
+        id: daemonRow
+        anchors { top: engines.bottom; right: parent.right }
+        anchors.rightMargin: Tokens.s6; anchors.topMargin: Tokens.s2
+        spacing: Tokens.s2
+        visible: pod.engine === "podman"
+        Btn { text: I18n.tr("START SOCKET"); visible: !Podman.engineOk; onAct: Podman.daemonAction("start") }
+        Btn { text: I18n.tr("STOP SOCKET"); visible: Podman.engineOk; onAct: Podman.daemonAction("stop") }
+    }
+
     // ---- sub-tabs ------------------------------------------------------------
     Row {
         id: tabs
