@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+# ryopod: the Containers page's one door to rootless Podman.
+#
+# Speaks the Podman REST API (libpod, v3.4.0) over the user's socket. It runs as
+# the user, never as root, and takes no caller-supplied flags: each verb is a
+# fixed route with validated arguments. Create specs and pull references are the
+# only structured input, and they are checked against allowlists before any call.
+#
+# Verbs print one JSON document to stdout (streams print one JSON line per
+# event). Errors go to stderr as {"error": "..."} with exit status 1.
+import http.client
+import json
+import os
+import re
+import signal
+import socket
+import sys
+import urllib.parse
+
+API = "/v3.4.0/"
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,199}$")
+ENV_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+VOLUME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+RESTART_POLICIES = ("no", "on-failure", "unless-stopped", "always")
+
+
+def fail(msg, code=1):
+    sys.stderr.write(json.dumps({"error": msg}) + "\n")
+    sys.exit(code)
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def socket_path():
+    xrd = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(xrd, "podman", "podman.sock")
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("d", timeout=30)
+        self._path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(30)
+        self.sock.connect(self._path)
+
+
+def open_conn():
+    return UnixHTTP(socket_path())
+
+
+def call(method, path, body=None, query=None):
+    """One request. Returns (status, bytes)."""
+    conn = open_conn()
+    url = API + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    try:
+        conn.request(method, url, body=data, headers=headers)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"engine not reachable: {exc}")
+    finally:
+        conn.close()
+
+
+def message_of(raw):
+    try:
+        return json.loads(raw).get("message") or raw
+    except (ValueError, AttributeError):
+        return raw
+
+
+def expect(status, raw, ok=(200, 201, 204), what="request"):
+    if status not in ok:
+        text = message_of(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+        fail(f"{what} failed ({status}): {str(text).strip()[:300]}")
+
+
+def check_name(name):
+    if not NAME_RE.match(name or ""):
+        fail("invalid name")
+    return name
+
+
+def check_ref(ref):
+    if not REF_RE.match(ref or ""):
+        fail("invalid image reference")
+    return ref
+
+
+def check_int(value, low, high, what):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        fail(f"{what} must be an integer")
+    if n < low or n > high:
+        fail(f"{what} must be between {low} and {high}")
+    return n
+
+
+# ---- containers ------------------------------------------------------------
+
+def cmd_ping():
+    status, raw = call("GET", "libpod/_ping")
+    expect(status, raw, what="ping")
+    emit({"ok": raw.strip() == b"OK"})
+
+
+def cmd_status():
+    status, raw = call("GET", "libpod/info")
+    expect(status, raw, what="info")
+    d = json.loads(raw)
+    emit({"version": (d.get("version") or {}).get("Version", ""),
+          "rootless": bool(((d.get("host") or {}).get("security") or {}).get("rootless", False))})
+
+
+def summarize(item):
+    ports = [{"host_ip": p.get("host_ip", ""), "host_port": p.get("host_port", 0),
+              "container_port": p.get("container_port", 0), "protocol": p.get("protocol", "")}
+             for p in (item.get("Ports") or [])]
+    return {
+        "id": (item.get("Id") or "")[:12],
+        "name": (item.get("Names") or [""])[0],
+        "image": item.get("Image", ""),
+        "state": item.get("State", ""),
+        "status": item.get("Status", ""),
+        "created": item.get("Created", ""),
+        "pod": item.get("Pod", ""),
+        "ports": ports,
+    }
+
+
+def cmd_list():
+    status, raw = call("GET", "libpod/containers/json", query={"all": "true"})
+    expect(status, raw, what="list")
+    emit([summarize(i) for i in json.loads(raw)])
+
+
+def cmd_inspect(name):
+    check_name(name)
+    status, raw = call("GET", f"libpod/containers/{name}/json")
+    expect(status, raw, what="inspect")
+    d = json.loads(raw)
+    cfg = d.get("Config") or {}
+    state = d.get("State") or {}
+    emit({
+        "name": d.get("Name", name),
+        "id": (d.get("Id") or "")[:12],
+        "image": d.get("ImageName") or cfg.get("Image", ""),
+        "state": state.get("Status", ""),
+        "running": bool(state.get("Running")),
+        "started_at": state.get("StartedAt", ""),
+        "restart_policy": ((d.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name", ""),
+        "env_names": [e.split("=", 1)[0] for e in (cfg.get("Env") or [])],
+        "command": cfg.get("Cmd") or [],
+        "entrypoint": cfg.get("Entrypoint") or [],
+        "mounts": [{"source": m.get("Source", ""), "destination": m.get("Destination", ""),
+                    "type": m.get("Type", "")} for m in (d.get("Mounts") or [])],
+        "pod": d.get("Pod", ""),
+    })
+
+
+def cmd_action(name, action):
+    check_name(name)
+    if action not in ("start", "stop", "restart", "pause", "unpause"):
+        fail("action not allowed")
+    status, raw = call("POST", f"libpod/containers/{name}/{action}")
+    expect(status, raw, ok=(200, 204, 304), what=action)
+    emit({"ok": True, "action": action, "name": name})
+
+
+def cmd_delete(name, volumes="false"):
+    check_name(name)
+    if volumes not in ("true", "false"):
+        fail("volumes must be true or false")
+    status, raw = call("DELETE", f"libpod/containers/{name}", query={"force": "false", "volumes": volumes})
+    expect(status, raw, ok=(200, 204), what="delete")
+    emit({"ok": True, "action": "delete", "name": name})
+
+
+def cmd_events():
+    """Stream engine events, one JSON line each. The page refreshes on these, so
+    nothing here polls."""
+    query = {"filters": json.dumps({"type": ["container", "image", "volume", "pod"]})}
+    conn = open_conn()
+    try:
+        conn.request("GET", API + "libpod/events?" + urllib.parse.urlencode(query))
+        resp = conn.getresponse()
+        if resp.status != 200:
+            fail(f"events failed ({resp.status})")
+        while True:
+            line = resp.readline()
+            if not line:
+                break
+            sys.stdout.write(line.decode("utf-8", "replace").rstrip("\n") + "\n")
+            sys.stdout.flush()
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"events stream ended: {exc}")
+    finally:
+        conn.close()
+
+
+# ---- create ----------------------------------------------------------------
+
+def build_create(spec):
+    """Turn a validated spec into a libpod create body. Only listed fields are read."""
+    allowed = {"name", "image", "env", "ports", "volumes", "restart"}
+    unknown = set(spec) - allowed
+    if unknown:
+        fail("unsupported field(s): " + ", ".join(sorted(unknown)))
+    name = check_name(spec.get("name", ""))
+    image = check_ref(spec.get("image", ""))
+    restart = spec.get("restart", "no")
+    if restart not in RESTART_POLICIES:
+        fail("restart policy not allowed")
+    body = {
+        "name": name,
+        "image": image,
+        "portmappings": [],
+        "env": {},
+        "volumes": [],
+        "restart_policy": restart,
+    }
+    for p in spec.get("ports") or []:
+        host_port = check_int(p.get("host_port", 0), 1024, 65535, "host port")
+        container_port = check_int(p.get("container_port", 0), 1, 65535, "container port")
+        body["portmappings"].append({"host_ip": "127.0.0.1", "host_port": host_port,
+                                     "container_port": container_port, "protocol": "tcp"})
+    for key, value in (spec.get("env") or {}).items():
+        if not ENV_KEY_RE.match(key):
+            fail("env key not allowed")
+        body["env"][key] = str(value)
+    for v in spec.get("volumes") or []:
+        src, dst = v.get("source", ""), v.get("destination", "")
+        if not VOLUME_RE.match(src):
+            fail("volume name not allowed")
+        if not dst.startswith("/") or ".." in dst:
+            fail("volume path not allowed")
+        body["volumes"].append({"Name": src, "Dest": dst})
+    return body
+
+
+def cmd_create():
+    raw_in = sys.stdin.readline()
+    try:
+        spec = json.loads(raw_in)
+    except ValueError:
+        fail("create expects a JSON spec on stdin")
+    body = build_create(spec)
+    status, raw = call("POST", "libpod/containers/create", body=body)
+    expect(status, raw, ok=(200, 201), what="create")
+    cid = json.loads(raw).get("Id", "")
+    status, raw = call("POST", f"libpod/containers/{cid}/start")
+    expect(status, raw, ok=(200, 204, 304), what="start")
+    emit({"ok": True, "action": "create", "name": body["name"], "restart": body["restart_policy"]})
+
+
+# ---- images ----------------------------------------------------------------
+
+def cmd_images():
+    status, raw = call("GET", "libpod/images/json")
+    expect(status, raw, what="images")
+    out = []
+    for img in json.loads(raw):
+        tags = [t for t in (img.get("RepoTags") or []) if t != "<none>:<none>"]
+        out.append({"id": img.get("Id", "")[:12], "tags": tags, "size": img.get("Size", 0),
+                    "created": img.get("Created", 0), "containers": img.get("Containers", 0),
+                    "dangling": not tags})
+    emit(out)
+
+
+def cmd_image(ref):
+    check_ref(ref)
+    status, raw = call("GET", f"libpod/images/{urllib.parse.quote(ref, safe='')}/json")
+    expect(status, raw, what="image inspect")
+    d = json.loads(raw)
+    cfg = d.get("Config") or {}
+    emit({"id": (d.get("Id") or "")[:12], "tags": d.get("RepoTags") or [],
+          "digests": d.get("RepoDigests") or [], "size": d.get("Size", 0),
+          "created": d.get("Created", ""), "architecture": d.get("Architecture", ""),
+          "os": d.get("Os", ""), "env_names": [e.split("=", 1)[0] for e in (cfg.get("Env") or [])],
+          "user": cfg.get("User", "")})
+
+
+def cmd_image_users(ref):
+    check_ref(ref)
+    status, raw = call("GET", f"libpod/images/{urllib.parse.quote(ref, safe='')}/json")
+    expect(status, raw, what="image inspect")
+    image_id = json.loads(raw).get("Id", "")
+    status, raw = call("GET", "libpod/containers/json", query={"all": "true"})
+    expect(status, raw, what="list")
+    users = [(i.get("Names") or [""])[0] for i in json.loads(raw) if i.get("ImageID") == image_id]
+    emit({"image": ref, "containers": users})
+
+
+def cmd_image_remove(ref):
+    check_ref(ref)
+    status, raw = call("DELETE", f"libpod/images/{urllib.parse.quote(ref, safe='')}", query={"force": "false"})
+    expect(status, raw, ok=(200, 204), what="image remove")
+    emit({"ok": True, "action": "image-remove", "image": ref})
+
+
+def cmd_search(term):
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,99}$", term or ""):
+        fail("invalid search term")
+    status, raw = call("GET", "libpod/images/search", query={"term": term, "limit": "25"})
+    expect(status, raw, what="search")
+    emit([{"name": r.get("Name", ""), "description": r.get("Description", ""),
+           "official": bool(r.get("IsOfficial")), "stars": r.get("StarCount", 0)}
+          for r in json.loads(raw)])
+
+
+def cmd_pull(image):
+    """Stream the engine's pull, one JSON line per event. The engine sends no byte
+    counts, so the page shows the layer lines it does send."""
+    check_ref(image)
+    conn = open_conn()
+    try:
+        conn.request("POST", API + "libpod/images/pull?" + urllib.parse.urlencode({"reference": image}))
+        resp = conn.getresponse()
+        if resp.status != 200:
+            fail(f"pull failed ({resp.status}): {message_of(resp.read().decode('utf-8', 'replace')).strip()[:300]}")
+        ok = False
+        while True:
+            line = resp.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", "replace").strip()
+            if not text:
+                continue
+            try:
+                event = json.loads(text)
+            except ValueError:
+                continue
+            if event.get("error") or event.get("cause"):
+                fail(f"pull failed: {str(event.get('error') or event.get('cause'))[:300]}")
+            if event.get("status") == "success":
+                ok = True
+            sys.stdout.write(json.dumps({"progress": str(event.get("stream", event.get("status", ""))).strip(),
+                                         "done": ok}) + "\n")
+            sys.stdout.flush()
+        if not ok:
+            fail("pull ended without a success status")
+    except (OSError, http.client.HTTPException) as exc:
+        fail(f"pull stream ended: {exc}")
+    finally:
+        conn.close()
+
+
+# ---- dispatch --------------------------------------------------------------
+
+VERBS = {
+    "ping": (cmd_ping, 0, 0),
+    "status": (cmd_status, 0, 0),
+    "list": (cmd_list, 0, 0),
+    "inspect": (cmd_inspect, 1, 1),
+    "start": (lambda n: cmd_action(n, "start"), 1, 1),
+    "stop": (lambda n: cmd_action(n, "stop"), 1, 1),
+    "restart": (lambda n: cmd_action(n, "restart"), 1, 1),
+    "pause": (lambda n: cmd_action(n, "pause"), 1, 1),
+    "unpause": (lambda n: cmd_action(n, "unpause"), 1, 1),
+    "delete": (cmd_delete, 1, 2),
+    "events": (cmd_events, 0, 0),
+    "create": (cmd_create, 0, 0),
+    "images": (cmd_images, 0, 0),
+    "image": (cmd_image, 1, 1),
+    "image-users": (cmd_image_users, 1, 1),
+    "image-remove": (cmd_image_remove, 1, 1),
+    "search": (cmd_search, 1, 1),
+    "pull": (cmd_pull, 1, 1),
+}
+
+
+def main(argv):
+    if not argv or argv[0] not in VERBS:
+        fail("usage: ryopod " + "|".join(sorted(VERBS)))
+    fn, low, high = VERBS[argv[0]]
+    args = argv[1:]
+    if not (low <= len(args) <= high):
+        fail(f"{argv[0]} takes {low} to {high} argument(s)")
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    fn(*args)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
